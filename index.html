@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
     :root {
       --sat: env(safe-area-inset-top, 0px);
@@ -128,6 +129,28 @@
     </div>
   </div>
 
+  <!-- Barcode / QR Scanner Modal -->
+  <div id="scannerOverlay" class="fixed inset-0 z-[70] bg-slate-900/90 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl animate-in">
+      <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+          <i data-lucide="scan-line" class="w-4 h-4 text-indigo-600"></i> Quét mã vạch / QR Serial
+        </h3>
+        <button id="scannerCloseBtn" type="button" class="p-1.5 rounded-full hover:bg-slate-200 text-slate-500" aria-label="Đóng máy quét">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-4 space-y-3">
+        <div id="qrReaderBox" class="w-full rounded-xl overflow-hidden bg-slate-900 min-h-[240px]"></div>
+        <p id="scannerHint" class="text-[11px] text-slate-500 text-center">Đưa camera vào mã vạch hoặc mã QR trên tem thiết bị.</p>
+        <label class="w-full py-2.5 px-3 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer">
+          <i data-lucide="image" class="w-4 h-4"></i> Hoặc chọn ảnh tem mã có sẵn
+          <input id="scannerFileInput" type="file" accept="image/*" class="hidden" />
+        </label>
+      </div>
+    </div>
+  </div>
+
   <!-- Confirm Delete Modal -->
   <div id="confirmOverlay" class="fixed inset-0 z-[60] bg-slate-900/65 backdrop-blur-xs hidden items-center justify-center p-4">
     <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-4 animate-in">
@@ -191,10 +214,18 @@
       const STORAGE_KEY = 'smarttech_pro_data_v1';
       const CLOUD_CONFIG_KEY = 'minhtoan_cloud_config_v1';
 
-      const CATEGORIES = [
-        { id: 'camera', label: 'Camera', color: 'bg-blue-100 text-blue-700 border-blue-200', icon: 'cctv' },
-        { id: 'smarthome', label: 'Điện thông minh', color: 'bg-purple-100 text-purple-700 border-purple-200', icon: 'cpu' },
-        { id: 'solar', label: 'Đèn NLMT', color: 'bg-amber-100 text-amber-700 border-amber-200', icon: 'sun' }
+      const DEFAULT_CATEGORIES = [
+        { id: 'camera', label: 'Camera', color: 'bg-blue-100 text-blue-700 border-blue-200' },
+        { id: 'smarthome', label: 'Điện thông minh', color: 'bg-purple-100 text-purple-700 border-purple-200' },
+        { id: 'solar', label: 'Đèn NLMT', color: 'bg-amber-100 text-amber-700 border-amber-200' }
+      ];
+      const CUSTOM_CAT_COLORS = [
+        'bg-emerald-100 text-emerald-700 border-emerald-200',
+        'bg-rose-100 text-rose-700 border-rose-200',
+        'bg-cyan-100 text-cyan-700 border-cyan-200',
+        'bg-indigo-100 text-indigo-700 border-indigo-200',
+        'bg-teal-100 text-teal-700 border-teal-200',
+        'bg-orange-100 text-orange-700 border-orange-200'
       ];
 
       const DEFAULT_COORDS = [10.0371, 105.7883]; // Cần Thơ
@@ -203,6 +234,7 @@
         const today = new Date().toISOString().slice(0, 10);
         const nextMonth = new Date(Date.now() + 86400000 * 30).toISOString().slice(0, 10);
         return {
+          categories: DEFAULT_CATEGORIES.map(c => ({ ...c })),
           tasks: [
             {
               id: 't1',
@@ -461,8 +493,57 @@
         return Number(n || 0).toLocaleString('vi-VN') + 'đ';
       }
 
+      function getCategories() {
+        if (!Array.isArray(state.categories) || state.categories.length === 0) {
+          state.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }));
+        }
+        return state.categories;
+      }
+
+      function addCustomCategoryIfNeeded(catVal, customLabel) {
+        if (catVal !== '__custom__') return catVal;
+        const label = (customLabel || '').trim();
+        if (!label) return getCategories()[0].id;
+        const existing = getCategories().find(c => c.label.toLowerCase() === label.toLowerCase());
+        if (existing) return existing.id;
+        const id = 'cat_' + Date.now();
+        const color = CUSTOM_CAT_COLORS[getCategories().length % CUSTOM_CAT_COLORS.length];
+        getCategories().push({ id, label, color });
+        return id;
+      }
+
+      function renderCategorySelectBlock(selectedCatId) {
+        const cats = getCategories();
+        return `
+          <select name="category" class="cat-select w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+            ${cats.map(c => `<option value="${escapeHtml(c.id)}" ${selectedCatId === c.id ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
+            <option value="__custom__">+ Tự điền lĩnh vực khác...</option>
+          </select>
+          <input type="text" name="customCategory" placeholder="Nhập tên lĩnh vực mới..." class="cat-custom-input hidden mt-2 w-full px-3 py-2 border border-indigo-300 bg-indigo-50/40 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        `;
+      }
+
+      function bindCategorySelectToggle(formEl) {
+        if (!formEl) return;
+        const sel = formEl.querySelector('.cat-select');
+        const inp = formEl.querySelector('.cat-custom-input');
+        if (!sel || !inp) return;
+        sel.addEventListener('change', () => {
+          if (sel.value === '__custom__') {
+            inp.classList.remove('hidden');
+            inp.required = true;
+            inp.focus();
+          } else {
+            inp.classList.add('hidden');
+            inp.required = false;
+            inp.value = '';
+          }
+        });
+      }
+
       function getCategoryInfo(catId) {
-        return CATEGORIES.find(c => c.id === catId) || CATEGORIES[0];
+        const cats = getCategories();
+        return cats.find(c => c.id === catId) || cats[0];
       }
 
       function getWarrantyExpiry(installDate, months) {
@@ -520,6 +601,55 @@
         ov.classList.add('hidden');
         ov.classList.remove('flex');
         confirmCallback = null;
+      }
+
+      let html5QrScanner = null;
+      let onScanSuccessCallback = null;
+
+      async function stopScanner() {
+        if (html5QrScanner) {
+          try {
+            if (html5QrScanner.isScanning) {
+              await html5QrScanner.stop();
+            }
+            html5QrScanner.clear();
+          } catch (e) {}
+          html5QrScanner = null;
+        }
+        const ov = document.getElementById('scannerOverlay');
+        if (ov) {
+          ov.classList.add('hidden');
+          ov.classList.remove('flex');
+        }
+      }
+
+      async function openScanner(onSuccess) {
+        onScanSuccessCallback = onSuccess;
+        const ov = document.getElementById('scannerOverlay');
+        ov.classList.remove('hidden');
+        ov.classList.add('flex');
+        lucide.createIcons();
+
+        if (typeof Html5Qrcode === 'undefined') {
+          showToast('Trình quét mã chưa tải xong, thử chọn ảnh tem mã.', true);
+          return;
+        }
+        try {
+          html5QrScanner = new Html5Qrcode('qrReaderBox');
+          await html5QrScanner.start(
+            { facingMode: 'environment' },
+            { fps: 10, qrbox: { width: 230, height: 150 } },
+            decodedText => {
+              const cb = onScanSuccessCallback;
+              stopScanner();
+              if (typeof cb === 'function') cb(decodedText);
+              showToast('Đã quét mã: ' + decodedText);
+            },
+            () => {}
+          );
+        } catch (err) {
+          document.getElementById('scannerHint').textContent = 'Không mở được camera trực tiếp. Hãy cấp quyền Camera hoặc chọn ảnh tem mã bên dưới.';
+        }
       }
 
       function openLightbox(src) {
@@ -725,7 +855,7 @@
 
             <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
               <button type="button" data-task-cat="all" class="px-3 py-1 rounded-lg text-[11px] font-semibold shrink-0 border ${taskFilterCategory === 'all' ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-white text-slate-500 border-slate-200'}">Tất cả ngành</button>
-              ${CATEGORIES.map(c => `
+              ${getCategories().map(c => `
                 <button type="button" data-task-cat="${c.id}" class="px-3 py-1 rounded-lg text-[11px] font-semibold shrink-0 border ${taskFilterCategory === c.id ? c.color : 'bg-white text-slate-500 border-slate-200'}">${c.label}</button>
               `).join('')}
             </div>
@@ -846,7 +976,7 @@
                 </div>
                 <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">
                   <button type="button" data-inv-cat="all" class="px-3 py-1 rounded-lg text-[11px] font-semibold shrink-0 border ${inventoryCatFilter === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}">Tất cả</button>
-                  ${CATEGORIES.map(c => `
+                  ${getCategories().map(c => `
                     <button type="button" data-inv-cat="${c.id}" class="px-3 py-1 rounded-lg text-[11px] font-semibold shrink-0 border ${inventoryCatFilter === c.id ? c.color : 'bg-white text-slate-600 border-slate-200'}">${c.label}</button>
                   `).join('')}
                 </div>
@@ -943,15 +1073,21 @@
 
             <!-- Lookup Box by Phone or Name -->
             <div class="bg-white p-3 rounded-2xl border border-indigo-200 shadow-xs space-y-2.5">
-              <div class="relative">
-                <i data-lucide="search" class="w-4 h-4 text-indigo-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-                <input id="warrantySearchInput" type="text" value="${escapeHtml(warrantySearch)}" placeholder="Truy xuất theo SĐT, Tên khách hàng, Serial..." class="w-full pl-9 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-                ${warrantySearch ? `<button id="btnClearWarrantySearch" type="button" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"><i data-lucide="x-circle" class="w-4 h-4"></i></button>` : ''}
+              <div class="flex gap-2">
+                <div class="relative flex-1">
+                  <i data-lucide="search" class="w-4 h-4 text-indigo-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                  <input id="warrantySearchInput" type="text" value="${escapeHtml(warrantySearch)}" placeholder="Truy xuất theo SĐT, Tên khách hàng, Serial..." class="w-full pl-9 pr-9 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  ${warrantySearch ? `<button id="btnClearWarrantySearch" type="button" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"><i data-lucide="x-circle" class="w-4 h-4"></i></button>` : ''}
+                </div>
+                <button id="btnScanSearchSerial" type="button" class="px-3 py-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-semibold flex items-center gap-1 shrink-0" title="Quét mã Serial để tìm">
+                  <i data-lucide="scan-line" class="w-4 h-4"></i>
+                  <span class="hidden sm:inline">Quét mã</span>
+                </button>
               </div>
               <div class="flex items-center justify-between gap-2 flex-wrap">
                 <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
                   <button type="button" data-war-cat="all" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${warrantyCatFilter === 'all' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'}">Tất cả (${state.warranties.length})</button>
-                  ${CATEGORIES.map(c => `
+                  ${getCategories().map(c => `
                     <button type="button" data-war-cat="${c.id}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${warrantyCatFilter === c.id ? c.color : 'bg-white text-slate-600 border-slate-200'}">${c.label}</button>
                   `).join('')}
                 </div>
@@ -1052,9 +1188,7 @@
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Lĩnh vực</label>
-                <select name="category" class="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
-                  ${CATEGORIES.map(c => `<option value="${c.id}" ${t && t.category === c.id ? 'selected' : ''}>${c.label}</option>`).join('')}
-                </select>
+                ${renderCategorySelectBlock(t ? t.category : '')}
               </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Ngày hẹn</label>
@@ -1091,13 +1225,14 @@
           </form>
         `);
 
+        bindCategorySelectToggle(document.getElementById('taskForm'));
         document.getElementById('taskForm').addEventListener('submit', e => {
           e.preventDefault();
           const fd = new FormData(e.target);
           const item = {
             id: fd.get('id') || 't_' + Date.now(),
             title: fd.get('title').trim(),
-            category: fd.get('category'),
+            category: addCustomCategoryIfNeeded(fd.get('category'), fd.get('customCategory')),
             customerName: fd.get('customerName').trim(),
             phone: fd.get('phone').trim(),
             address: fd.get('address').trim(),
@@ -1131,9 +1266,7 @@
               </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Lĩnh vực</label>
-                <select name="category" class="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
-                  ${CATEGORIES.map(c => `<option value="${c.id}" ${p && p.category === c.id ? 'selected' : ''}>${c.label}</option>`).join('')}
-                </select>
+                ${renderCategorySelectBlock(p ? p.category : '')}
               </div>
             </div>
             <div class="grid grid-cols-3 gap-2">
@@ -1164,6 +1297,7 @@
           </form>
         `);
 
+        bindCategorySelectToggle(document.getElementById('prodForm'));
         document.getElementById('prodForm').addEventListener('submit', e => {
           e.preventDefault();
           const fd = new FormData(e.target);
@@ -1171,7 +1305,7 @@
             id: fd.get('id') || 'p_' + Date.now(),
             name: fd.get('name').trim(),
             sku: fd.get('sku').trim() || 'SP-' + Math.floor(1000 + Math.random() * 9000),
-            category: fd.get('category'),
+            category: addCustomCategoryIfNeeded(fd.get('category'), fd.get('customCategory')),
             unit: fd.get('unit').trim() || 'Cái',
             stock: Number(fd.get('stock')) || 0,
             minStock: Number(fd.get('minStock')) || 0,
@@ -1350,9 +1484,7 @@
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Lĩnh vực</label>
-                <select name="category" class="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
-                  ${CATEGORIES.map(c => `<option value="${c.id}" ${w && w.category === c.id ? 'selected' : ''}>${c.label}</option>`).join('')}
-                </select>
+                ${renderCategorySelectBlock(w ? w.category : '')}
               </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Trạng thái</label>
@@ -1369,7 +1501,12 @@
               </div>
               <div>
                 <label class="block text-xs font-semibold text-slate-700 mb-1">Serial / Mã máy</label>
-                <input name="serial" value="${escapeHtml(w ? w.serial : '')}" placeholder="SN / IMEI..." class="w-full px-3 py-2.5 border border-slate-200 rounded-xl text-sm" />
+                <div class="flex gap-1.5">
+                  <input id="warSerialInput" name="serial" value="${escapeHtml(w ? w.serial : '')}" placeholder="SN / IMEI..." class="w-full min-w-0 px-3 py-2.5 border border-slate-200 rounded-xl text-sm" />
+                  <button id="btnScanWarSerial" type="button" class="px-2.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1 shrink-0" title="Quét mã trên thiết bị">
+                    <i data-lucide="scan-line" class="w-4 h-4"></i> Quét
+                  </button>
+                </div>
               </div>
             </div>
             <div class="grid grid-cols-2 gap-2.5">
@@ -1451,6 +1588,13 @@
           setTimeout(() => modalMap && modalMap.invalidateSize(), 200);
         }, 100);
 
+        document.getElementById('btnScanWarSerial').addEventListener('click', () => {
+          openScanner(code => {
+            const inp = document.getElementById('warSerialInput');
+            if (inp) inp.value = code.trim();
+          });
+        });
+
         document.getElementById('btnGetGps').addEventListener('click', () => {
           if (!navigator.geolocation) {
             showToast('Trình duyệt không hỗ trợ GPS', true);
@@ -1490,6 +1634,7 @@
         document.getElementById('warPhotoInput').addEventListener('change', handleWarrantyPhotoFiles);
         document.getElementById('warPhotoLibraryInput').addEventListener('change', handleWarrantyPhotoFiles);
 
+        bindCategorySelectToggle(document.getElementById('warForm'));
         document.getElementById('warForm').addEventListener('submit', e => {
           e.preventDefault();
           const fd = new FormData(e.target);
@@ -1498,7 +1643,7 @@
             customerName: fd.get('customerName').trim(),
             phone: fd.get('phone').trim(),
             address: fd.get('address').trim(),
-            category: fd.get('category'),
+            category: addCustomCategoryIfNeeded(fd.get('category'), fd.get('customCategory')),
             status: fd.get('status'),
             deviceName: fd.get('deviceName').trim(),
             serial: fd.get('serial').trim(),
@@ -1547,6 +1692,21 @@
               <i data-lucide="upload" class="w-4 h-4"></i> Khôi phục từ file .JSON
               <input id="inputImportJson" type="file" accept=".json,application/json" class="hidden" />
             </label>
+            <div class="pt-3 border-t border-slate-100 space-y-2">
+              <p class="text-xs font-bold text-slate-800">Quản lý Lĩnh vực</p>
+              <div class="flex gap-1.5">
+                <input id="newCatInput" type="text" placeholder="Thêm lĩnh vực mới..." class="flex-1 px-3 py-2 border border-slate-200 rounded-xl text-xs" />
+                <button id="btnAddCustomCat" type="button" class="px-3 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl shrink-0">Thêm</button>
+              </div>
+              <div id="settingsCatList" class="flex flex-wrap gap-1.5 pt-1">
+                ${getCategories().map(c => `
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${c.color}">
+                    ${escapeHtml(c.label)}
+                    ${getCategories().length > 1 ? `<button type="button" data-del-cat="${escapeHtml(c.id)}" class="ml-0.5 text-current opacity-70 hover:opacity-100 font-bold" aria-label="Xóa lĩnh vực">×</button>` : ''}
+                  </span>
+                `).join('')}
+              </div>
+            </div>
             <div class="pt-3 border-t border-slate-100">
               <button id="btnResetDemo" type="button" class="w-full py-2.5 px-4 bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold rounded-xl text-xs">
                 Khôi phục dữ liệu mẫu ban đầu
@@ -1587,6 +1747,30 @@
             }
           };
           reader.readAsText(file);
+        });
+
+        document.getElementById('btnAddCustomCat').addEventListener('click', () => {
+          const inp = document.getElementById('newCatInput');
+          const val = (inp.value || '').trim();
+          if (!val) return;
+          addCustomCategoryIfNeeded('__custom__', val);
+          saveState();
+          render();
+          openSettingsModal();
+          showToast('Đã thêm lĩnh vực: ' + val);
+        });
+        document.querySelectorAll('[data-del-cat]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const cid = btn.dataset.delCat;
+            const c = getCategories().find(x => x.id === cid);
+            openConfirmModal('Xóa lĩnh vực', `Bạn có chắc muốn xóa lĩnh vực "${c ? c.label : cid}" không?`, 'Xóa', () => {
+              state.categories = getCategories().filter(x => x.id !== cid);
+              saveState();
+              render();
+              openSettingsModal();
+              showToast('Đã xóa lĩnh vực');
+            });
+          });
         });
 
         document.getElementById('btnResetDemo').addEventListener('click', () => {
@@ -1718,6 +1902,16 @@
             render();
             const el = document.getElementById('warrantySearchInput');
             if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+          });
+        }
+        const btnScanSearch = document.getElementById('btnScanSearchSerial');
+        if (btnScanSearch) {
+          btnScanSearch.addEventListener('click', () => {
+            openScanner(code => {
+              warrantySearch = code.trim();
+              warrantyViewMode = 'list';
+              render();
+            });
           });
         }
         const btnClearWar = document.getElementById('btnClearWarrantySearch');
@@ -1890,6 +2084,28 @@
       document.getElementById('modalClose').addEventListener('click', closeModal);
       document.getElementById('modalOverlay').addEventListener('click', e => {
         if (e.target === document.getElementById('modalOverlay')) closeModal();
+      });
+      document.getElementById('scannerCloseBtn').addEventListener('click', stopScanner);
+      document.getElementById('scannerOverlay').addEventListener('click', e => {
+        if (e.target === document.getElementById('scannerOverlay')) stopScanner();
+      });
+      document.getElementById('scannerFileInput').addEventListener('change', async e => {
+        const file = e.target.files[0];
+        if (!file || typeof Html5Qrcode === 'undefined') return;
+        try {
+          if (html5QrScanner && html5QrScanner.isScanning) {
+            await html5QrScanner.stop();
+          }
+          const tempScanner = new Html5Qrcode('qrReaderBox');
+          const result = await tempScanner.scanFile(file, true);
+          const cb = onScanSuccessCallback;
+          await stopScanner();
+          if (typeof cb === 'function') cb(result);
+          showToast('Đã quét mã từ ảnh: ' + result);
+        } catch (err) {
+          showToast('Không nhận diện được mã trong ảnh này!', true);
+        }
+        e.target.value = '';
       });
       document.getElementById('confirmCancelBtn').addEventListener('click', closeConfirmModal);
       document.getElementById('confirmOverlay').addEventListener('click', e => {

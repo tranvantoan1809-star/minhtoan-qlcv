@@ -379,6 +379,7 @@
           requireLogin: false,
           cloudUrl: '',
           autoSync: true,
+          autoPullOnOpen: true,
           lastSync: ''
         };
       }
@@ -444,28 +445,30 @@
         }
       }
 
-      async function pullFromCloud() {
+      async function pullFromCloud(silent = false) {
         cloudConfig.cloudUrl = normalizeCloudUrl(cloudConfig.cloudUrl);
         if (!cloudConfig.cloudUrl || !cloudConfig.cloudUrl.startsWith('https://')) {
-          showToast('Vui lòng nhập Cloud URL (https://) trước!', true);
+          if (!silent) showToast('Vui lòng nhập Cloud URL (https://) trước!', true);
           return false;
         }
         try {
-          showToast('Đang tải dữ liệu từ Cloud...');
+          if (!silent) showToast('Đang tải dữ liệu từ Cloud...');
           const res = await fetch(cloudConfig.cloudUrl);
           if (!res.ok) {
-            if (res.status === 401 || res.status === 403) {
-              showToast('Firebase bị khóa quyền (401/403)! Hãy bật Rules read/write = true.', true);
-            } else if (res.status === 404) {
-              showToast('Không tìm thấy link Cloud (Lỗi 404). Kiểm tra lại URL!', true);
-            } else {
-              showToast(`Lỗi tải Cloud (Mã ${res.status}).`, true);
+            if (!silent) {
+              if (res.status === 401 || res.status === 403) {
+                showToast('Firebase bị khóa quyền (401/403)! Hãy bật Rules read/write = true.', true);
+              } else if (res.status === 404) {
+                showToast('Không tìm thấy link Cloud (Lỗi 404). Kiểm tra lại URL!', true);
+              } else {
+                showToast(`Lỗi tải Cloud (Mã ${res.status}).`, true);
+              }
             }
             return false;
           }
           const remote = await res.json();
           if (remote === null) {
-            showToast('Cloud đang trống! Hãy nhấn "Đẩy lên Cloud" từ máy cũ trước.', true);
+            if (!silent) showToast('Cloud đang trống! Hãy nhấn "Đẩy lên Cloud" từ máy cũ trước.', true);
             return false;
           }
           const toArr = v => Array.isArray(v) ? v.filter(Boolean) : (v && typeof v === 'object' ? Object.values(v).filter(Boolean) : []);
@@ -494,11 +497,11 @@
             showToast('Đã tải toàn bộ dữ liệu từ Cloud về máy!');
             return true;
           } else {
-            showToast('Dữ liệu trên Cloud không đúng định dạng ứng dụng!', true);
+            if (!silent) showToast('Dữ liệu trên Cloud không đúng định dạng ứng dụng!', true);
             return false;
           }
         } catch (err) {
-          showToast('Lỗi đọc dữ liệu Cloud. Kiểm tra lại đuôi .json hoặc mạng!', true);
+          if (!silent) showToast('Lỗi đọc dữ liệu Cloud. Kiểm tra lại đuôi .json hoặc mạng!', true);
           return false;
         }
       }
@@ -2088,6 +2091,11 @@
               Tự động đẩy lên Cloud mỗi khi lưu thay đổi
             </label>
 
+            <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input type="checkbox" name="autoPullOnOpen" ${cloudConfig.autoPullOnOpen !== false ? 'checked' : ''} class="rounded border-slate-300" />
+              Tự động tải dữ liệu mới từ Cloud mỗi khi mở app
+            </label>
+
             <button type="submit" class="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl text-xs transition">Lưu cấu hình Admin &amp; Cloud</button>
 
             <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100">
@@ -2113,6 +2121,7 @@
           cloudConfig.requireLogin = fd.get('requireLogin') === 'on';
           cloudConfig.cloudUrl = normalizeCloudUrl(fd.get('cloudUrl'));
           cloudConfig.autoSync = fd.get('autoSync') === 'on';
+          cloudConfig.autoPullOnOpen = fd.get('autoPullOnOpen') === 'on';
           saveCloudConfig();
           showToast('Đã lưu cấu hình Admin & Cloud!');
         });
@@ -2222,6 +2231,9 @@
       updateCloudBadge();
       switchTab('dashboard');
       if (cloudConfig.requireLogin) showLoginLock();
+      if (cloudConfig.cloudUrl && cloudConfig.cloudUrl.startsWith('https://') && cloudConfig.autoPullOnOpen !== false) {
+        pullFromCloud(true);
+      }
     })();
   </script>
 </body>

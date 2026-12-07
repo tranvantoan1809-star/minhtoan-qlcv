@@ -468,9 +468,25 @@
             showToast('Cloud đang trống! Hãy nhấn "Đẩy lên Cloud" từ máy cũ trước.', true);
             return false;
           }
-          const remoteData = remote && remote.data ? remote.data : remote;
-          if (remoteData && Array.isArray(remoteData.tasks) && Array.isArray(remoteData.warranties)) {
-            state = remoteData;
+          const toArr = v => Array.isArray(v) ? v.filter(Boolean) : (v && typeof v === 'object' ? Object.values(v).filter(Boolean) : []);
+          let candidate = remote;
+          if (candidate && candidate.minhtoan) candidate = candidate.minhtoan;
+          if (candidate && candidate.data) candidate = candidate.data;
+
+          const hasAppShape = candidate && typeof candidate === 'object' && (
+            'tasks' in candidate || 'products' in candidate || 'transactions' in candidate || 'warranties' in candidate ||
+            (remote && typeof remote === 'object' && ('updatedAt' in remote || 'adminUser' in remote))
+          );
+
+          if (hasAppShape) {
+            const cats = toArr(candidate.categories);
+            state = {
+              categories: cats.length > 0 ? cats : DEFAULT_CATEGORIES.map(c => ({ ...c })),
+              tasks: toArr(candidate.tasks),
+              products: toArr(candidate.products),
+              transactions: toArr(candidate.transactions),
+              warranties: toArr(candidate.warranties)
+            };
             localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
             cloudConfig.lastSync = new Date().toLocaleString('vi-VN');
             saveCloudConfig();

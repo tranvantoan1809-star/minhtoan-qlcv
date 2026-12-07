@@ -400,7 +400,17 @@
         }
       }
 
+      function normalizeCloudUrl(rawUrl) {
+        let u = (rawUrl || '').trim();
+        if (!u) return '';
+        if ((u.includes('firebaseio.com') || u.includes('firebasedatabase.app')) && !u.endsWith('.json')) {
+          u = u.replace(/\/+$/, '') + '/minhtoan.json';
+        }
+        return u;
+      }
+
       async function pushToCloud(silent = true) {
+        cloudConfig.cloudUrl = normalizeCloudUrl(cloudConfig.cloudUrl);
         if (!cloudConfig.cloudUrl || !cloudConfig.cloudUrl.startsWith('https://')) {
           if (!silent) showToast('Vui lòng nhập Cloud URL (https://) trước!', true);
           return false;
@@ -416,18 +426,26 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
           });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
+          if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+              if (!silent) showToast('Firebase bị khóa quyền (401/403)! Hãy bật Rules read/write = true.', true);
+            } else {
+              if (!silent) showToast(`Lỗi đẩy Cloud (Mã ${res.status}). Kiểm tra lại link!`, true);
+            }
+            return false;
+          }
           cloudConfig.lastSync = new Date().toLocaleString('vi-VN');
           saveCloudConfig();
           if (!silent) showToast('Đã đồng bộ dữ liệu lên Cloud!');
           return true;
         } catch (err) {
-          if (!silent) showToast('Không thể kết nối Cloud URL. Kiểm tra lại link!', true);
+          if (!silent) showToast('Không thể kết nối Cloud. Kiểm tra mạng hoặc link URL!', true);
           return false;
         }
       }
 
       async function pullFromCloud() {
+        cloudConfig.cloudUrl = normalizeCloudUrl(cloudConfig.cloudUrl);
         if (!cloudConfig.cloudUrl || !cloudConfig.cloudUrl.startsWith('https://')) {
           showToast('Vui lòng nhập Cloud URL (https://) trước!', true);
           return false;
@@ -435,8 +453,21 @@
         try {
           showToast('Đang tải dữ liệu từ Cloud...');
           const res = await fetch(cloudConfig.cloudUrl);
-          if (!res.ok) throw new Error('HTTP ' + res.status);
+          if (!res.ok) {
+            if (res.status === 401 || res.status === 403) {
+              showToast('Firebase bị khóa quyền (401/403)! Hãy bật Rules read/write = true.', true);
+            } else if (res.status === 404) {
+              showToast('Không tìm thấy link Cloud (Lỗi 404). Kiểm tra lại URL!', true);
+            } else {
+              showToast(`Lỗi tải Cloud (Mã ${res.status}).`, true);
+            }
+            return false;
+          }
           const remote = await res.json();
+          if (remote === null) {
+            showToast('Cloud đang trống! Hãy nhấn "Đẩy lên Cloud" từ máy cũ trước.', true);
+            return false;
+          }
           const remoteData = remote && remote.data ? remote.data : remote;
           if (remoteData && Array.isArray(remoteData.tasks) && Array.isArray(remoteData.warranties)) {
             state = remoteData;
@@ -447,11 +478,11 @@
             showToast('Đã tải toàn bộ dữ liệu từ Cloud về máy!');
             return true;
           } else {
-            showToast('Cloud chưa có dữ liệu hoặc sai định dạng!', true);
+            showToast('Dữ liệu trên Cloud không đúng định dạng ứng dụng!', true);
             return false;
           }
         } catch (err) {
-          showToast('Lỗi tải từ Cloud. Kiểm tra lại URL hoặc mạng!', true);
+          showToast('Lỗi đọc dữ liệu Cloud. Kiểm tra lại đuôi .json hoặc mạng!', true);
           return false;
         }
       }
@@ -2064,7 +2095,7 @@
           cloudConfig.adminUser = fd.get('adminUser').trim() || 'admin';
           cloudConfig.adminPass = fd.get('adminPass').trim() || '123456';
           cloudConfig.requireLogin = fd.get('requireLogin') === 'on';
-          cloudConfig.cloudUrl = fd.get('cloudUrl').trim();
+          cloudConfig.cloudUrl = normalizeCloudUrl(fd.get('cloudUrl'));
           cloudConfig.autoSync = fd.get('autoSync') === 'on';
           saveCloudConfig();
           showToast('Đã lưu cấu hình Admin & Cloud!');
@@ -2073,7 +2104,9 @@
         document.getElementById('btnPushCloudNow').addEventListener('click', async () => {
           const form = document.getElementById('cloudAdminForm');
           if (form) {
-            cloudConfig.cloudUrl = form.querySelector('[name="cloudUrl"]').value.trim();
+            const norm = normalizeCloudUrl(form.querySelector('[name="cloudUrl"]').value);
+            form.querySelector('[name="cloudUrl"]').value = norm;
+            cloudConfig.cloudUrl = norm;
             saveCloudConfig();
           }
           await pushToCloud(false);
@@ -2082,7 +2115,9 @@
         document.getElementById('btnPullCloudNow').addEventListener('click', async () => {
           const form = document.getElementById('cloudAdminForm');
           if (form) {
-            cloudConfig.cloudUrl = form.querySelector('[name="cloudUrl"]').value.trim();
+            const norm = normalizeCloudUrl(form.querySelector('[name="cloudUrl"]').value);
+            form.querySelector('[name="cloudUrl"]').value = norm;
+            cloudConfig.cloudUrl = norm;
             saveCloudConfig();
           }
           const ok = await pullFromCloud();

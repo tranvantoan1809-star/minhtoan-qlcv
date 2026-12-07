@@ -128,6 +128,25 @@
     </div>
   </div>
 
+  <!-- Confirm Delete Modal -->
+  <div id="confirmOverlay" class="fixed inset-0 z-[60] bg-slate-900/65 backdrop-blur-xs hidden items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-2xl p-5 shadow-2xl space-y-4 animate-in">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </div>
+        <div class="min-w-0">
+          <h3 id="confirmTitle" class="text-base font-bold text-slate-900">Xác nhận xóa</h3>
+          <p id="confirmMessage" class="text-xs text-slate-600 mt-1 leading-relaxed"></p>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-2.5 pt-1">
+        <button id="confirmCancelBtn" type="button" class="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition">Hủy</button>
+        <button id="confirmOkBtn" type="button" class="py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold transition">Xóa</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Image Lightbox Modal -->
   <div id="lightboxOverlay" class="fixed inset-0 z-50 bg-black/90 hidden items-center justify-center p-4">
     <button id="lightboxClose" type="button" class="absolute top-4 right-4 p-2 rounded-full bg-white/15 text-white hover:bg-white/25 transition safe-top" aria-label="Đóng ảnh">
@@ -483,6 +502,24 @@
           modalMap = null;
           modalMarker = null;
         }
+      }
+
+      let confirmCallback = null;
+      function openConfirmModal(title, message, okLabel, onConfirm) {
+        document.getElementById('confirmTitle').textContent = title || 'Xác nhận xóa';
+        document.getElementById('confirmMessage').textContent = message || 'Bạn có chắc chắn muốn xóa mục này?';
+        document.getElementById('confirmOkBtn').textContent = okLabel || 'Xóa';
+        confirmCallback = onConfirm;
+        const ov = document.getElementById('confirmOverlay');
+        ov.classList.remove('hidden');
+        ov.classList.add('flex');
+        lucide.createIcons();
+      }
+      function closeConfirmModal() {
+        const ov = document.getElementById('confirmOverlay');
+        ov.classList.add('hidden');
+        ov.classList.remove('flex');
+        confirmCallback = null;
       }
 
       function openLightbox(src) {
@@ -1276,8 +1313,12 @@
         `).join('');
         container.querySelectorAll('[data-rm-photo]').forEach(btn => {
           btn.addEventListener('click', () => {
-            tempWarrantyPhotos.splice(Number(btn.dataset.rmPhoto), 1);
-            renderTempPhotos();
+            const idx = Number(btn.dataset.rmPhoto);
+            openConfirmModal('Xóa hình ảnh', 'Bạn có chắc muốn xóa hình ảnh này khỏi hồ sơ bảo hành?', 'Xóa ảnh', () => {
+              tempWarrantyPhotos.splice(idx, 1);
+              renderTempPhotos();
+              showToast('Đã xóa ảnh');
+            });
           });
         });
       }
@@ -1549,11 +1590,13 @@
         });
 
         document.getElementById('btnResetDemo').addEventListener('click', () => {
-          state = getDefaultData();
-          saveState();
-          closeModal();
-          render();
-          showToast('Đã khôi phục dữ liệu mẫu');
+          openConfirmModal('Khôi phục dữ liệu mẫu', 'Toàn bộ dữ liệu hiện tại sẽ bị thay thế bằng dữ liệu mẫu ban đầu. Bạn có chắc chắn không?', 'Khôi phục', () => {
+            state = getDefaultData();
+            saveState();
+            closeModal();
+            render();
+            showToast('Đã khôi phục dữ liệu mẫu');
+          });
         });
       }
 
@@ -1608,10 +1651,15 @@
         });
         document.querySelectorAll('[data-del-task]').forEach(btn => {
           btn.addEventListener('click', () => {
-            state.tasks = state.tasks.filter(x => x.id !== btn.dataset.delTask);
-            saveState();
-            render();
-            showToast('Đã xóa công việc');
+            const id = btn.dataset.delTask;
+            const item = state.tasks.find(x => x.id === id);
+            const name = item ? item.title : 'công việc này';
+            openConfirmModal('Xóa công việc', `Bạn có chắc chắn muốn xóa "${name}" không?`, 'Xóa', () => {
+              state.tasks = state.tasks.filter(x => x.id !== id);
+              saveState();
+              render();
+              showToast('Đã xóa công việc');
+            });
           });
         });
 
@@ -1648,10 +1696,15 @@
         });
         document.querySelectorAll('[data-del-prod]').forEach(btn => {
           btn.addEventListener('click', () => {
-            state.products = state.products.filter(x => x.id !== btn.dataset.delProd);
-            saveState();
-            render();
-            showToast('Đã xóa mã thiết bị');
+            const id = btn.dataset.delProd;
+            const item = state.products.find(x => x.id === id);
+            const name = item ? item.name : 'thiết bị này';
+            openConfirmModal('Xóa mã thiết bị', `Bạn có chắc chắn muốn xóa "${name}" khỏi kho không?`, 'Xóa', () => {
+              state.products = state.products.filter(x => x.id !== id);
+              saveState();
+              render();
+              showToast('Đã xóa mã thiết bị');
+            });
           });
         });
 
@@ -1682,10 +1735,15 @@
         });
         document.querySelectorAll('[data-del-war]').forEach(btn => {
           btn.addEventListener('click', () => {
-            state.warranties = state.warranties.filter(x => x.id !== btn.dataset.delWar);
-            saveState();
-            render();
-            showToast('Đã xóa hồ sơ bảo hành');
+            const id = btn.dataset.delWar;
+            const item = state.warranties.find(x => x.id === id);
+            const name = item ? `${item.customerName} (${item.deviceName})` : 'hồ sơ bảo hành này';
+            openConfirmModal('Xóa hồ sơ bảo hành', `Bạn có chắc chắn muốn xóa hồ sơ của ${name} không?`, 'Xóa', () => {
+              state.warranties = state.warranties.filter(x => x.id !== id);
+              saveState();
+              render();
+              showToast('Đã xóa hồ sơ bảo hành');
+            });
           });
         });
         document.querySelectorAll('[data-lightbox]').forEach(img => {
@@ -1832,6 +1890,15 @@
       document.getElementById('modalClose').addEventListener('click', closeModal);
       document.getElementById('modalOverlay').addEventListener('click', e => {
         if (e.target === document.getElementById('modalOverlay')) closeModal();
+      });
+      document.getElementById('confirmCancelBtn').addEventListener('click', closeConfirmModal);
+      document.getElementById('confirmOverlay').addEventListener('click', e => {
+        if (e.target === document.getElementById('confirmOverlay')) closeConfirmModal();
+      });
+      document.getElementById('confirmOkBtn').addEventListener('click', () => {
+        const cb = confirmCallback;
+        closeConfirmModal();
+        if (typeof cb === 'function') cb();
       });
       document.getElementById('lightboxClose').addEventListener('click', closeLightbox);
       document.getElementById('lightboxOverlay').addEventListener('click', e => {
